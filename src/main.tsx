@@ -3,6 +3,7 @@ import type { EntityID, PageEntity } from "@logseq/libs/dist/LSPlugin";
 import { logseq as PL } from "../package.json";
 import { reviewReference } from "./referenceReview";
 import type { ReferenceTarget } from "./referenceReview";
+import { escapeRegExp } from "./utils";
 
 const pluginId = PL.id;
 const doc = parent.document;
@@ -86,13 +87,33 @@ function getPageNames(target: ReferenceTarget): string[] {
     .map((name: string) => name.toLowerCase());
 }
 
-function escapeRegExp(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function buildRegex(pageNames: string[]): RegExp {
   const reStr = "(" + pageNames.map(escapeRegExp).join("|") + ")";
   return new RegExp(reStr, "ig");
+}
+
+function linkLegacyAliases(content: string, aliases: string[]): string {
+  if (aliases.length === 0) return content;
+
+  // Issue #3 will move aliases into the Markdown-aware engine. Keep the
+  // prototype behavior available until that path is migrated.
+  const aliasNames = [...aliases].sort((a, b) => b.length - a.length);
+  return content.replace(
+    buildRegex(aliasNames),
+    (match: string, _: string, offset: number) => {
+      let cursor = offset;
+      while (cursor >= 0) {
+        if (/\s/.test(content[cursor]) || content[cursor] === "]") {
+          break;
+        }
+        if (content[cursor] === "[" || content[cursor] === "#") {
+          return match;
+        }
+        cursor -= 1;
+      }
+      return `[[${match}]]`;
+    }
+  );
 }
 
 // ── Helpers to find unlinked references DOM elements ──
@@ -252,8 +273,7 @@ function applyIgnoredVisibility() {
 function addButton(
   blockEl: Element,
   target: ReferenceTarget,
-  pageNames: string[],
-  currentPageName: string
+  legacyIgnoredPageKey: string
 ) {
   addUnlinkedHeaderButtons();
 
@@ -279,12 +299,17 @@ function addButton(
           content: block.content,
           format: block.format || "markdown",
         },
-        ignored: isIgnored(currentPageName, blockID),
+        ignored: isIgnored(legacyIgnoredPageKey, blockID),
         action: "link",
       });
-      if (!result.mutation) return;
+      const reviewedContent = result.mutation?.content ?? block.content;
+      const updatedContent = linkLegacyAliases(
+        reviewedContent,
+        target.aliases
+      );
+      if (updatedContent === block.content) return;
 
-      await logseq.Editor.updateBlock(blockID, result.mutation.content);
+      await logseq.Editor.updateBlock(blockID, updatedContent);
 
       const highlights = blockEl.querySelectorAll(`.${highlightClass}`);
       highlights.forEach((h) => h.remove());
@@ -307,7 +332,7 @@ function addButton(
 
     ignoreButton.addEventListener("click", (e) => {
       e.stopImmediatePropagation();
-      addIgnored(currentPageName, blockID);
+      addIgnored(legacyIgnoredPageKey, blockID);
 
       const lsBlock = blockEl.closest(".ls-block");
       if (lsBlock) {
@@ -321,7 +346,12 @@ function addButton(
       // Switch button to "unignore"
       ignoreButton.innerHTML = "unignore";
       ignoreButton.className = "ignore-button unignored";
-      replaceIgnoreListener(ignoreButton, blockEl, currentPageName, blockID);
+      replaceIgnoreListener(
+        ignoreButton,
+        blockEl,
+        legacyIgnoredPageKey,
+        blockID
+      );
     });
 
     const buttonHost = blockEl.querySelector(contentSelector);
@@ -332,7 +362,7 @@ function addButton(
 function replaceIgnoreListener(
   btn: HTMLButtonElement,
   blockEl: Element,
-  currentPageName: string,
+  legacyIgnoredPageKey: string,
   blockID: string
 ) {
   const newBtn = btn.cloneNode(true) as HTMLButtonElement;
@@ -340,7 +370,7 @@ function replaceIgnoreListener(
 
   newBtn.addEventListener("click", (e) => {
     e.stopImmediatePropagation();
-    removeIgnored(currentPageName, blockID);
+    removeIgnored(legacyIgnoredPageKey, blockID);
 
     const lsBlock = blockEl.closest(".ls-block");
     if (lsBlock) {
@@ -362,7 +392,7 @@ function replaceIgnoreListener(
     newBtn.replaceWith(freshBtn);
     freshBtn.addEventListener("click", (e2) => {
       e2.stopImmediatePropagation();
-      addIgnored(currentPageName, blockID);
+      addIgnored(legacyIgnoredPageKey, blockID);
 
       const lsBlock2 = blockEl.closest(".ls-block");
       if (lsBlock2) {
@@ -374,7 +404,7 @@ function replaceIgnoreListener(
       hideEmptyPageGroup(blockEl);
       freshBtn.innerHTML = "unignore";
       freshBtn.className = "ignore-button unignored";
-      replaceIgnoreListener(freshBtn, blockEl, currentPageName, blockID);
+      replaceIgnoreListener(freshBtn, blockEl, legacyIgnoredPageKey, blockID);
     });
   });
 }
@@ -421,7 +451,7 @@ async function addHighlight(blockEl: Element) {
   const target: ReferenceTarget = resolvedTarget;
   const pageNames = getPageNames(target);
 
-  const currentPageName = target.canonicalName.toLowerCase();
+  const legacyIgnoredPageKey = target.canonicalName.toLowerCase();
 
   // No unlinked mention at all → hide
   if (!hasUnlinkedMention(blockEl, pageNames)) {
@@ -436,7 +466,7 @@ async function addHighlight(blockEl: Element) {
 
   // Check if ignored
   const blockID = blockEl.getAttribute("blockid") || blockEl.closest(".ls-block")?.getAttribute("blockid");
-  if (blockID && isIgnored(currentPageName, blockID)) {
+  if (blockID && isIgnored(legacyIgnoredPageKey, blockID)) {
     const lsBlock = blockEl.closest(".ls-block");
     if (lsBlock) {
       lsBlock.classList.add(IGNORED_BY_LINKER);
@@ -480,7 +510,7 @@ async function addHighlight(blockEl: Element) {
       const text = textNode.textContent || "";
       if (re.test(text)) {
         re.lastIndex = 0;
-        addButton(blockEl, target, pageNames, currentPageName);
+        addButton(blockEl, target, legacyIgnoredPageKey);
       }
       re.lastIndex = 0;
       const domText = text.replace(
@@ -504,12 +534,17 @@ async function addHighlight(blockEl: Element) {
   });
 
   // After adding buttons, if ignored, set button to "unignore"
-  if (blockID && isIgnored(currentPageName, blockID)) {
+  if (blockID && isIgnored(legacyIgnoredPageKey, blockID)) {
     const ignoreBtn = blockEl.querySelector(".ignore-button") as HTMLButtonElement | null;
     if (ignoreBtn) {
       ignoreBtn.innerHTML = "unignore";
       ignoreBtn.className = "ignore-button unignored";
-      replaceIgnoreListener(ignoreBtn, blockEl, currentPageName, blockID);
+      replaceIgnoreListener(
+        ignoreBtn,
+        blockEl,
+        legacyIgnoredPageKey,
+        blockID
+      );
     }
   }
 

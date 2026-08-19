@@ -92,4 +92,56 @@ describe("Reference Review", () => {
       },
     });
   });
+
+  it("does not classify a canonical name inside a larger Latin token", () => {
+    const result = reviewReference({
+      target: {
+        uuid: "page-1",
+        canonicalName: "Java",
+        aliases: [],
+      },
+      block: {
+        uuid: "block-1",
+        content: "JavaScript is not the Java page",
+        format: "markdown",
+      },
+      ignored: false,
+      action: "link",
+    });
+
+    expect(result.occurrences).toEqual([
+      {
+        start: 22,
+        end: 26,
+        text: "Java",
+      },
+    ]);
+    expect(result.mutation?.content).toBe(
+      "JavaScript is not the [[Java]] page"
+    );
+  });
+
+  it("does not classify an existing page link as plain text", () => {
+    const result = reviewReference({
+      target: {
+        uuid: "page-1",
+        canonicalName: "Java",
+        aliases: [],
+      },
+      block: {
+        uuid: "block-1",
+        content: "Already linked to [[Java]]",
+        format: "markdown",
+      },
+      ignored: false,
+      action: "link",
+    });
+
+    expect(result).toMatchObject({
+      state: "excluded",
+      occurrences: [],
+      mutation: undefined,
+      transition: undefined,
+    });
+  });
 });

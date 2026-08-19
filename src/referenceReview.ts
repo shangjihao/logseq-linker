@@ -1,3 +1,5 @@
+import { escapeRegExp } from "./utils";
+
 export interface ReferenceTarget {
   uuid: string;
   canonicalName: string;
@@ -41,19 +43,53 @@ export interface ReferenceReviewResult {
   diagnostics: string[];
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function isLatinLetterOrNumber(value: string | undefined): boolean {
+  return value !== undefined && /[A-Za-z0-9]/.test(value);
+}
+
+function hasSimpleTokenBoundaries(
+  content: string,
+  canonicalName: string,
+  start: number,
+  end: number
+): boolean {
+  const needsStartBoundary = isLatinLetterOrNumber(canonicalName[0]);
+  const needsEndBoundary = isLatinLetterOrNumber(
+    canonicalName[canonicalName.length - 1]
+  );
+
+  return !(
+    (needsStartBoundary && isLatinLetterOrNumber(content[start - 1])) ||
+    (needsEndBoundary && isLatinLetterOrNumber(content[end]))
+  );
+}
+
+function isSimpleMarkdownProse(block: ReferenceBlock): boolean {
+  if (block.format !== "markdown") return false;
+
+  return !/(^|\n)\s*[^:\n]+::|`|\[\[|\]\]|\[[^\]\n]*\]\(|https?:\/\/|www\.|\{\{|\}\}|<[^>\n]+>|(^|\s)#\S|[*_~]/imu.test(
+    block.content
+  );
 }
 
 export function reviewReference(
   input: ReviewReferenceInput
 ): ReferenceReviewResult {
   const pattern = new RegExp(escapeRegExp(input.target.canonicalName), "giu");
-  const occurrences = Array.from(input.block.content.matchAll(pattern), (match) => ({
-    start: match.index!,
-    end: match.index! + match[0].length,
-    text: match[0],
-  }));
+  const occurrences = isSimpleMarkdownProse(input.block)
+    ? Array.from(input.block.content.matchAll(pattern), (match) => ({
+        start: match.index!,
+        end: match.index! + match[0].length,
+        text: match[0],
+      })).filter((occurrence) =>
+        hasSimpleTokenBoundaries(
+          input.block.content,
+          input.target.canonicalName,
+          occurrence.start,
+          occurrence.end
+        )
+      )
+    : [];
 
   const state =
     occurrences.length === 0
