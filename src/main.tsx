@@ -1,6 +1,8 @@
 import "@logseq/libs";
 import type { EntityID, PageEntity } from "@logseq/libs/dist/LSPlugin";
 import { logseq as PL } from "../package.json";
+import { reviewReference } from "./referenceReview";
+import type { ReferenceTarget } from "./referenceReview";
 
 const pluginId = PL.id;
 const doc = parent.document;
@@ -49,13 +51,15 @@ function removeIgnored(pageName: string, blockUuid: string) {
 let showIgnored = false;
 
 /**
- * Get the current page name and aliases, sorted longest first.
+ * Get the stable current Reference Target and its current names.
  */
-async function getPageNames(): Promise<string[] | undefined> {
+async function getReferenceTarget(): Promise<ReferenceTarget | undefined> {
   const page = await logseq.Editor.getCurrentPage();
   if (!page) return;
 
-  const pageNames: string[] = [page.name as string];
+  const currentPage = page as PageEntity;
+  const canonicalName = currentPage.originalName || currentPage.name;
+  const aliases: string[] = [];
   const pageWithAliases = page as PageEntity & {
     alias?: Array<{ id: EntityID }>;
   };
@@ -63,12 +67,21 @@ async function getPageNames(): Promise<string[] | undefined> {
     for (const alias of pageWithAliases.alias) {
       const aliasPage = await logseq.Editor.getPage(alias.id);
       if (aliasPage) {
-        pageNames.push(aliasPage.name as string);
+        const pageAlias = aliasPage as PageEntity;
+        aliases.push(pageAlias.originalName || pageAlias.name);
       }
     }
   }
 
-  return pageNames
+  return {
+    uuid: currentPage.uuid,
+    canonicalName,
+    aliases,
+  };
+}
+
+function getPageNames(target: ReferenceTarget): string[] {
+  return [target.canonicalName, ...target.aliases]
     .sort((a: string, b: string) => b.length - a.length)
     .map((name: string) => name.toLowerCase());
 }
@@ -236,7 +249,12 @@ function applyIgnoredVisibility() {
 
 // ── Per-block link + ignore buttons ──
 
-function addButton(blockEl: Element, pageNames: string[], currentPageName: string) {
+function addButton(
+  blockEl: Element,
+  target: ReferenceTarget,
+  pageNames: string[],
+  currentPageName: string
+) {
   addUnlinkedHeaderButtons();
 
   const blockID = blockEl.getAttribute("blockid");
@@ -254,30 +272,19 @@ function addButton(blockEl: Element, pageNames: string[], currentPageName: strin
       const block = await logseq.Editor.getBlock(blockID);
       if (!block || !block.content) return;
 
-      const content = block.content;
-      const re = buildRegex(pageNames);
+      const result = reviewReference({
+        target,
+        block: {
+          uuid: blockID,
+          content: block.content,
+          format: block.format || "markdown",
+        },
+        ignored: isIgnored(currentPageName, blockID),
+        action: "link",
+      });
+      if (!result.mutation) return;
 
-      const newContent = content.replace(
-        re,
-        (match: string, _: string, i: number) => {
-          while (i >= 0) {
-            if (/\s/.test(content[i]) || content[i] === "]") {
-              break;
-            } else if (content[i] === "[" || content[i] === "#") {
-              return match;
-            }
-            i -= 1;
-          }
-          return `[[${match}]]`;
-        }
-      );
-
-      await logseq.Editor.editBlock(blockID);
-      await logseq.Editor.updateBlock(blockID, newContent);
-
-      setTimeout(() => {
-        logseq.Editor.exitEditingMode();
-      }, 100);
+      await logseq.Editor.updateBlock(blockID, result.mutation.content);
 
       const highlights = blockEl.querySelectorAll(`.${highlightClass}`);
       highlights.forEach((h) => h.remove());
@@ -288,8 +295,8 @@ function addButton(blockEl: Element, pageNames: string[], currentPageName: strin
       if (ignoreBtn) (ignoreBtn as HTMLElement).style.display = "none";
     });
 
-    const target = blockEl.querySelector(contentSelector);
-    if (target) target.appendChild(linkButton);
+    const buttonHost = blockEl.querySelector(contentSelector);
+    if (buttonHost) buttonHost.appendChild(linkButton);
   }
 
   // Ignore button
@@ -317,8 +324,8 @@ function addButton(blockEl: Element, pageNames: string[], currentPageName: strin
       replaceIgnoreListener(ignoreButton, blockEl, currentPageName, blockID);
     });
 
-    const target = blockEl.querySelector(contentSelector);
-    if (target) target.appendChild(ignoreButton);
+    const buttonHost = blockEl.querySelector(contentSelector);
+    if (buttonHost) buttonHost.appendChild(ignoreButton);
   }
 }
 
@@ -409,10 +416,12 @@ function hasUnlinkedMention(blockEl: Element, pageNames: string[]): boolean {
 
 async function addHighlight(blockEl: Element) {
   const contentElements = blockEl.querySelectorAll(contentSelector);
-  const pageNames = await getPageNames();
-  if (!pageNames || pageNames.length === 0) return;
+  const resolvedTarget = await getReferenceTarget();
+  if (!resolvedTarget) return;
+  const target: ReferenceTarget = resolvedTarget;
+  const pageNames = getPageNames(target);
 
-  const currentPageName = pageNames[0];
+  const currentPageName = target.canonicalName.toLowerCase();
 
   // No unlinked mention at all → hide
   if (!hasUnlinkedMention(blockEl, pageNames)) {
@@ -471,7 +480,7 @@ async function addHighlight(blockEl: Element) {
       const text = textNode.textContent || "";
       if (re.test(text)) {
         re.lastIndex = 0;
-        addButton(blockEl, pageNames!, currentPageName);
+        addButton(blockEl, target, pageNames, currentPageName);
       }
       re.lastIndex = 0;
       const domText = text.replace(
@@ -596,9 +605,9 @@ function processLinkedBlock(blockEl: Element, pageNames: string[]) {
 }
 
 async function processLinkedRefs(blockEl: Element) {
-  const pageNames = await getPageNames();
-  if (!pageNames) return;
-  processLinkedBlock(blockEl, pageNames);
+  const target = await getReferenceTarget();
+  if (!target) return;
+  processLinkedBlock(blockEl, getPageNames(target));
 }
 
 // ── Main ──
