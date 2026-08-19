@@ -1,23 +1,17 @@
-import { LSPluginUserEvents } from "@logseq/libs/dist/LSPlugin.user";
 import React from "react";
 
 let _visible = logseq.isMainUIVisible;
 
-function subscribeLogseqEvent<T extends LSPluginUserEvents>(
-  eventName: T,
-  handler: (...args: any) => void
-) {
-  logseq.on(eventName, handler);
-  return () => {
-    logseq.off(eventName, handler);
-  };
-}
-
-const subscribeToUIVisible = (onChange: () => void) =>
-  subscribeLogseqEvent("ui:visible:changed", ({ visible }) => {
+const subscribeToUIVisible = (onChange: () => void) => {
+  const handler = ({ visible }: { visible: boolean }) => {
     _visible = visible;
     onChange();
-  });
+  };
+  logseq.on("ui:visible:changed", handler);
+  return () => {
+    logseq.off("ui:visible:changed", handler);
+  };
+};
 
 export const useAppVisible = () => {
   return React.useSyncExternalStore(subscribeToUIVisible, () => _visible);
