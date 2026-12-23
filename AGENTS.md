@@ -19,11 +19,11 @@ Use strict TypeScript, two-space indentation, semicolons, and double-quoted stri
 
 ## Testing Guidelines
 
-No automated test framework or coverage threshold is configured. Every change must at least pass `pnpm build` and the ESLint command above. Manually verify affected flows in Logseq, especially page aliases, collapsed unlinked-reference sections, ignored-block persistence, and repeated DOM updates. If adding tests, place them beside the implementation as `*.test.ts` or `*.test.tsx` and add the runner command to `package.json`.
+No automated test framework or coverage threshold is configured. Every change must at least pass `pnpm build` and the ESLint command above. Manually verify affected flows in Logseq, especially page aliases, collapsed unlinked-reference sections, and repeated DOM updates. If adding tests, place them beside the implementation as `*.test.ts` or `*.test.tsx` and add the runner command to `package.json`.
 
 ## Commit & Pull Request Guidelines
 
-Git history is currently minimal, but releases use the Conventional Commits parser. Write subjects such as `feat: add bulk linking` or `fix: preserve ignored blocks`. Keep commits focused. Pull requests should explain the user-visible behavior, list verification performed, link relevant issues, and include screenshots or a short recording for UI changes. Call out changes to Logseq selectors or persisted settings because they carry compatibility and migration risk.
+Git history is currently minimal, but releases use the Conventional Commits parser. Write subjects such as `feat: add bulk linking` or `fix: preserve alias casing`. Keep commits focused. Pull requests should explain the user-visible behavior, list verification performed, link relevant issues, and include screenshots or a short recording for UI changes. Call out changes to Logseq selectors or persisted settings because they carry compatibility and migration risk.
 
 ## Agent skills
 

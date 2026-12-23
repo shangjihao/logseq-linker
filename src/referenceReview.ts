@@ -15,7 +15,6 @@ export interface ReferenceBlock {
 export interface ReviewReferenceInput {
   target: ReferenceTarget;
   block: ReferenceBlock;
-  ignored: boolean;
   action?: "link";
 }
 
@@ -26,7 +25,7 @@ export interface ReferenceOccurrence {
 }
 
 export interface ReferenceReviewResult {
-  state: "pending" | "ignored" | "excluded";
+  state: "pending" | "excluded";
   occurrences: ReferenceOccurrence[];
   mutation:
     | {
@@ -36,7 +35,7 @@ export interface ReferenceReviewResult {
     | undefined;
   transition:
     | {
-        from: "pending" | "ignored";
+        from: "pending";
         to: "linked";
       }
     | undefined;
@@ -91,12 +90,7 @@ export function reviewReference(
       )
     : [];
 
-  const state =
-    occurrences.length === 0
-      ? "excluded"
-      : input.ignored
-      ? "ignored"
-      : "pending";
+  const state = occurrences.length === 0 ? "excluded" : "pending";
   const shouldLink = state !== "excluded" && input.action === "link";
   const linkedContent = shouldLink
     ? [...occurrences].reverse().reduce((content, occurrence) => {

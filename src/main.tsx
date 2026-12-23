@@ -10,46 +10,6 @@ const doc = parent.document;
 const highlightClass = "logseq-linker-highlight";
 const contentSelector = ".inline, .is-paragraph, h1, h2, h3, h4, h5, h6";
 const HIDDEN_BY_LINKER = "logseq-linker-hidden";
-const IGNORED_BY_LINKER = "logseq-linker-ignored";
-
-// ── Ignore store (persisted via logseq.settings) ──
-
-// Structure: { "pageName": ["blockUuid1", "blockUuid2", ...] }
-// Cached in memory for fast lookups.
-let ignoredCache: Record<string, string[]> = {};
-
-function loadIgnored() {
-  ignoredCache = (logseq.settings?.ignoredBlocks as Record<string, string[]>) || {};
-}
-
-function saveIgnored() {
-  logseq.updateSettings({ ignoredBlocks: { ...ignoredCache } });
-}
-
-function isIgnored(pageName: string, blockUuid: string): boolean {
-  const key = pageName.toLowerCase();
-  return ignoredCache[key]?.includes(blockUuid) ?? false;
-}
-
-function addIgnored(pageName: string, blockUuid: string) {
-  const key = pageName.toLowerCase();
-  if (!ignoredCache[key]) ignoredCache[key] = [];
-  if (!ignoredCache[key].includes(blockUuid)) {
-    ignoredCache[key].push(blockUuid);
-    saveIgnored();
-  }
-}
-
-function removeIgnored(pageName: string, blockUuid: string) {
-  const key = pageName.toLowerCase();
-  if (!ignoredCache[key]) return;
-  ignoredCache[key] = ignoredCache[key].filter((id) => id !== blockUuid);
-  if (ignoredCache[key].length === 0) delete ignoredCache[key];
-  saveIgnored();
-}
-
-// ── Show Ignored toggle state (in-memory, per session) ──
-let showIgnored = false;
 
 /**
  * Get the stable current Reference Target and its current names.
@@ -151,7 +111,7 @@ function isUnlinkedCollapsed(): boolean {
   return content.classList.contains("hidden") || style.display === "none";
 }
 
-// ── Show Ignored toggle + Link All button ──
+// ── Link All button ──
 
 function addUnlinkedHeaderButtons() {
   const titleEl = getUnlinkedTitleEl();
@@ -180,49 +140,6 @@ function addUnlinkedHeaderButtons() {
     linkAllButton.style.display = collapsed ? "none" : "inline-block";
   }
 
-  // Show Ignored toggle — inserted between title and content
-  let toggleLabel = doc.querySelector(".logseq-linker-show-ignored") as HTMLLabelElement | null;
-  if (!toggleLabel) {
-    const container = getUnlinkedContainer();
-    if (!container) return;
-
-    // Debug: log DOM structure to find correct insertion point
-    console.info(`[${pluginId}] unlinked container classes:`, container.className);
-    console.info(`[${pluginId}] unlinked container children:`,
-      Array.from(container.children).map((c) => c.tagName + "." + c.className.replace(/\s+/g, ".")).join(" | "));
-    const firstChild = container.children[0];
-    if (firstChild) {
-      console.info(`[${pluginId}] first child's children:`,
-        Array.from(firstChild.children).map((c) => c.tagName + "." + c.className.replace(/\s+/g, ".")).join(" | "));
-    }
-
-    toggleLabel = doc.createElement("label");
-    toggleLabel.className = "logseq-linker-show-ignored";
-    if (collapsed) toggleLabel.style.display = "none";
-
-    const checkbox = doc.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = showIgnored;
-    checkbox.addEventListener("change", (e) => {
-      e.stopImmediatePropagation();
-      showIgnored = (e.target as HTMLInputElement).checked;
-      applyIgnoredVisibility();
-    });
-
-    const text = doc.createTextNode(" Show Ignored");
-    toggleLabel.appendChild(checkbox);
-    toggleLabel.appendChild(text);
-
-    // Insert as second child of the container (after title, before content)
-    if (container.children.length > 1) {
-      container.insertBefore(toggleLabel, container.children[1]);
-    } else {
-      container.appendChild(toggleLabel);
-    }
-  } else {
-    toggleLabel.style.display = collapsed ? "none" : "";
-  }
-
   // Toggle visibility on header click
   if (!titleEl.hasAttribute("data-linker-listener")) {
     titleEl.setAttribute("data-linker-listener", "1");
@@ -232,49 +149,14 @@ function addUnlinkedHeaderButtons() {
         if (linkAllButton) {
           linkAllButton.style.display = nowCollapsed ? "none" : doc.querySelector(".link-button") ? "inline-block" : "none";
         }
-        if (toggleLabel) {
-          toggleLabel.style.display = nowCollapsed ? "none" : "";
-        }
       }, 100);
     });
   }
 }
 
-/**
- * Apply visibility to all ignored blocks based on showIgnored state.
- */
-function applyIgnoredVisibility() {
-  const ignoredEls = doc.querySelectorAll(`.${IGNORED_BY_LINKER}`);
-  ignoredEls.forEach((el) => {
-    (el as HTMLElement).style.display = showIgnored ? "" : "none";
-  });
+// ── Per-block link button ──
 
-  // Re-check page groups
-  const unlinkedContainer = doc.querySelector(".page-unlinked.references");
-  if (!unlinkedContainer) return;
-  const pageGroups = unlinkedContainer.querySelectorAll(".references-blocks-item");
-  pageGroups.forEach((group) => {
-    const allBlocks = group.querySelectorAll(".ls-block[blockid]");
-    const allInvisible = Array.from(allBlocks).every((b) => {
-      const style = (b as HTMLElement).style.display;
-      return style === "none";
-    });
-    if (allInvisible) {
-      (group as HTMLElement).style.display = "none";
-    } else {
-      (group as HTMLElement).style.display = "";
-      group.classList.remove(HIDDEN_BY_LINKER);
-    }
-  });
-}
-
-// ── Per-block link + ignore buttons ──
-
-function addButton(
-  blockEl: Element,
-  target: ReferenceTarget,
-  legacyIgnoredPageKey: string
-) {
+function addButton(blockEl: Element, target: ReferenceTarget) {
   addUnlinkedHeaderButtons();
 
   const blockID = blockEl.getAttribute("blockid");
@@ -299,7 +181,6 @@ function addButton(
           content: block.content,
           format: block.format || "markdown",
         },
-        ignored: isIgnored(legacyIgnoredPageKey, blockID),
         action: "link",
       });
       const reviewedContent = result.mutation?.content ?? block.content;
@@ -314,99 +195,11 @@ function addButton(
       const highlights = blockEl.querySelectorAll(`.${highlightClass}`);
       highlights.forEach((h) => h.remove());
       linkButton.style.display = "none";
-
-      // Also hide ignore button
-      const ignoreBtn = blockEl.querySelector(".ignore-button");
-      if (ignoreBtn) (ignoreBtn as HTMLElement).style.display = "none";
     });
 
     const buttonHost = blockEl.querySelector(contentSelector);
     if (buttonHost) buttonHost.appendChild(linkButton);
   }
-
-  // Ignore button
-  if (!blockEl.querySelector(".ignore-button")) {
-    const ignoreButton = doc.createElement("button");
-    ignoreButton.className = "ignore-button";
-    ignoreButton.innerHTML = "ignore";
-
-    ignoreButton.addEventListener("click", (e) => {
-      e.stopImmediatePropagation();
-      addIgnored(legacyIgnoredPageKey, blockID);
-
-      const lsBlock = blockEl.closest(".ls-block");
-      if (lsBlock) {
-        lsBlock.classList.add(IGNORED_BY_LINKER);
-        if (!showIgnored) {
-          (lsBlock as HTMLElement).style.display = "none";
-        }
-      }
-      hideEmptyPageGroup(blockEl);
-
-      // Switch button to "unignore"
-      ignoreButton.innerHTML = "unignore";
-      ignoreButton.className = "ignore-button unignored";
-      replaceIgnoreListener(
-        ignoreButton,
-        blockEl,
-        legacyIgnoredPageKey,
-        blockID
-      );
-    });
-
-    const buttonHost = blockEl.querySelector(contentSelector);
-    if (buttonHost) buttonHost.appendChild(ignoreButton);
-  }
-}
-
-function replaceIgnoreListener(
-  btn: HTMLButtonElement,
-  blockEl: Element,
-  legacyIgnoredPageKey: string,
-  blockID: string
-) {
-  const newBtn = btn.cloneNode(true) as HTMLButtonElement;
-  btn.replaceWith(newBtn);
-
-  newBtn.addEventListener("click", (e) => {
-    e.stopImmediatePropagation();
-    removeIgnored(legacyIgnoredPageKey, blockID);
-
-    const lsBlock = blockEl.closest(".ls-block");
-    if (lsBlock) {
-      lsBlock.classList.remove(IGNORED_BY_LINKER);
-      (lsBlock as HTMLElement).style.display = "";
-    }
-
-    // Restore page group visibility
-    const pageGroup = blockEl.closest(".references-blocks-item");
-    if (pageGroup) {
-      (pageGroup as HTMLElement).style.display = "";
-      pageGroup.classList.remove(HIDDEN_BY_LINKER);
-    }
-
-    newBtn.innerHTML = "ignore";
-    newBtn.className = "ignore-button";
-    // Re-attach original ignore listener via another clone
-    const freshBtn = newBtn.cloneNode(true) as HTMLButtonElement;
-    newBtn.replaceWith(freshBtn);
-    freshBtn.addEventListener("click", (e2) => {
-      e2.stopImmediatePropagation();
-      addIgnored(legacyIgnoredPageKey, blockID);
-
-      const lsBlock2 = blockEl.closest(".ls-block");
-      if (lsBlock2) {
-        lsBlock2.classList.add(IGNORED_BY_LINKER);
-        if (!showIgnored) {
-          (lsBlock2 as HTMLElement).style.display = "none";
-        }
-      }
-      hideEmptyPageGroup(blockEl);
-      freshBtn.innerHTML = "unignore";
-      freshBtn.className = "ignore-button unignored";
-      replaceIgnoreListener(freshBtn, blockEl, legacyIgnoredPageKey, blockID);
-    });
-  });
 }
 
 // ── Highlight unlinked mentions ──
@@ -451,8 +244,6 @@ async function addHighlight(blockEl: Element) {
   const target: ReferenceTarget = resolvedTarget;
   const pageNames = getPageNames(target);
 
-  const legacyIgnoredPageKey = target.canonicalName.toLowerCase();
-
   // No unlinked mention at all → hide
   if (!hasUnlinkedMention(blockEl, pageNames)) {
     const lsBlock = blockEl.closest(".ls-block");
@@ -462,18 +253,6 @@ async function addHighlight(blockEl: Element) {
     }
     hideEmptyPageGroup(blockEl);
     return;
-  }
-
-  // Check if ignored
-  const blockID = blockEl.getAttribute("blockid") || blockEl.closest(".ls-block")?.getAttribute("blockid");
-  if (blockID && isIgnored(legacyIgnoredPageKey, blockID)) {
-    const lsBlock = blockEl.closest(".ls-block");
-    if (lsBlock) {
-      lsBlock.classList.add(IGNORED_BY_LINKER);
-      if (!showIgnored) {
-        (lsBlock as HTMLElement).style.display = "none";
-      }
-    }
   }
 
   const re = buildRegex(pageNames);
@@ -510,7 +289,7 @@ async function addHighlight(blockEl: Element) {
       const text = textNode.textContent || "";
       if (re.test(text)) {
         re.lastIndex = 0;
-        addButton(blockEl, target, legacyIgnoredPageKey);
+        addButton(blockEl, target);
       }
       re.lastIndex = 0;
       const domText = text.replace(
@@ -532,21 +311,6 @@ async function addHighlight(blockEl: Element) {
       });
     });
   });
-
-  // After adding buttons, if ignored, set button to "unignore"
-  if (blockID && isIgnored(legacyIgnoredPageKey, blockID)) {
-    const ignoreBtn = blockEl.querySelector(".ignore-button") as HTMLButtonElement | null;
-    if (ignoreBtn) {
-      ignoreBtn.innerHTML = "unignore";
-      ignoreBtn.className = "ignore-button unignored";
-      replaceIgnoreListener(
-        ignoreBtn,
-        blockEl,
-        legacyIgnoredPageKey,
-        blockID
-      );
-    }
-  }
 
   // After processing, check page group
   hideEmptyPageGroup(blockEl);
@@ -650,11 +414,9 @@ async function processLinkedRefs(blockEl: Element) {
 async function main() {
   console.info(`#${pluginId}: MAIN`);
 
-  loadIgnored();
-
   logseq.provideStyle(`
     button.link-button, button.link-all-button,
-    button.unlink-button, button.ignore-button {
+    button.unlink-button {
       float: right;
       padding-left: 5px;
       padding-right: 5px;
@@ -664,31 +426,11 @@ async function main() {
       transition: .3s;
     }
     button.link-button:hover, button.link-all-button:hover,
-    button.unlink-button:hover, button.ignore-button:hover {
+    button.unlink-button:hover {
       opacity: 1;
     }
     button.link-all-button {
       margin-left: auto;
-    }
-    button.ignore-button {
-      margin-left: 4px;
-    }
-    button.ignore-button.unignored {
-      color: var(--ls-link-text-color, #045591);
-    }
-    .${IGNORED_BY_LINKER} {
-      opacity: 0.5;
-    }
-    .logseq-linker-show-ignored {
-      margin-left: 8px;
-      font-size: 12px;
-      opacity: 0.7;
-      cursor: pointer;
-      user-select: none;
-    }
-    .logseq-linker-show-ignored input {
-      vertical-align: middle;
-      cursor: pointer;
     }
     span.${highlightClass} {
       background-color: yellow;
@@ -764,7 +506,6 @@ async function main() {
   addLinkedObserver();
 
   logseq.App.onRouteChanged(() => {
-    showIgnored = false;
     setTimeout(() => {
       addUnlinkedObserver();
       addLinkedObserver();

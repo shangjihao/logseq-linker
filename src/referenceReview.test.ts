@@ -14,7 +14,6 @@ describe("Reference Review", () => {
         content: "Study Artificial Intelligence today",
         format: "markdown",
       },
-      ignored: false,
     });
 
     expect(result).toEqual({
@@ -45,7 +44,6 @@ describe("Reference Review", () => {
           "Artificial Intelligence meets artificial intelligence today",
         format: "markdown",
       },
-      ignored: false,
       action: "link",
     });
 
@@ -64,35 +62,6 @@ describe("Reference Review", () => {
     });
   });
 
-  it("links an Ignored Reference with the correct state transition", () => {
-    const result = reviewReference({
-      target: {
-        uuid: "page-1",
-        canonicalName: "Artificial Intelligence",
-        aliases: [],
-      },
-      block: {
-        uuid: "block-1",
-        content: "Study Artificial Intelligence today",
-        format: "markdown",
-      },
-      ignored: true,
-      action: "link",
-    });
-
-    expect(result).toMatchObject({
-      state: "ignored",
-      mutation: {
-        blockUuid: "block-1",
-        content: "Study [[Artificial Intelligence]] today",
-      },
-      transition: {
-        from: "ignored",
-        to: "linked",
-      },
-    });
-  });
-
   it("does not classify a canonical name inside a larger Latin token", () => {
     const result = reviewReference({
       target: {
@@ -105,7 +74,6 @@ describe("Reference Review", () => {
         content: "JavaScript is not the Java page",
         format: "markdown",
       },
-      ignored: false,
       action: "link",
     });
 
@@ -133,7 +101,6 @@ describe("Reference Review", () => {
         content: "Already linked to [[Java]]",
         format: "markdown",
       },
-      ignored: false,
       action: "link",
     });
 
