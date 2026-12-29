@@ -1,8 +1,13 @@
 import "@logseq/libs";
 import type { EntityID, PageEntity } from "@logseq/libs/dist/LSPlugin";
 import { logseq as PL } from "../package.json";
+import {
+  createLinkedReferencesController,
+  resolveUnlinkButtonHost,
+} from "./linkedReferences";
 import { reviewReference } from "./referenceReview";
 import type { ReferenceTarget } from "./referenceReview";
+import { unlinkContent } from "./unlinkContent";
 import { escapeRegExp } from "./utils";
 
 const pluginId = PL.id;
@@ -350,18 +355,7 @@ function addUnlinkButton(blockEl: Element, pageNames: string[]) {
     if (!block || !block.content) return;
 
     const content = block.content;
-    let newContent = content;
-    for (const name of pageNames) {
-      const escaped = escapeRegExp(name);
-      newContent = newContent.replace(
-        new RegExp(`\\[\\[(${escaped})\\]\\]`, "gi"),
-        "$1"
-      );
-      newContent = newContent.replace(
-        new RegExp(`#(${escaped})(?=\\s|$|[.,;:!?)])`, "gi"),
-        "$1"
-      );
-    }
+    const newContent = unlinkContent(content, pageNames);
 
     if (newContent === content) return;
 
@@ -375,8 +369,15 @@ function addUnlinkButton(blockEl: Element, pageNames: string[]) {
     unlinkButton.style.display = "none";
   });
 
-  const target = blockEl.querySelector(contentSelector);
-  if (target) target.appendChild(unlinkButton);
+  const { host, isPropertyHost } = resolveUnlinkButtonHost<Element, Element>(
+    blockEl,
+    contentSelector
+  );
+  if (isPropertyHost) {
+    host.classList.add("logseq-linker-property-host");
+    unlinkButton.classList.add("unlink-button--property");
+  }
+  host.appendChild(unlinkButton);
 }
 
 function processLinkedBlock(blockEl: Element, pageNames: string[]) {
@@ -403,10 +404,18 @@ function processLinkedBlock(blockEl: Element, pageNames: string[]) {
   if (hasMatch) addUnlinkButton(blockEl, pageNames);
 }
 
-async function processLinkedRefs(blockEl: Element) {
+async function processLinkedBlocks(blocks: Element[]) {
+  if (blocks.length === 0) return;
+
   const target = await getReferenceTarget();
   if (!target) return;
-  processLinkedBlock(blockEl, getPageNames(target));
+
+  const pageNames = getPageNames(target);
+  for (const blockEl of blocks) {
+    if (blockEl.isConnected) {
+      processLinkedBlock(blockEl, pageNames);
+    }
+  }
 }
 
 // ── Main ──
@@ -428,6 +437,16 @@ async function main() {
     button.link-button:hover, button.link-all-button:hover,
     button.unlink-button:hover {
       opacity: 1;
+    }
+    .logseq-linker-property-host {
+      position: relative;
+    }
+    button.unlink-button.unlink-button--property {
+      float: none;
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 1;
     }
     button.link-all-button {
       margin-left: auto;
@@ -473,48 +492,42 @@ async function main() {
   }
 
   // ── Linked references observer ──
-  let linkedRefsContainer: Element | null;
-
-  const linkedCallback: MutationCallback = (mutationsList) => {
-    for (const mutation of mutationsList) {
-      const addedNode = mutation.addedNodes[0] as Element | undefined;
-      if (addedNode && addedNode.childNodes?.length) {
-        const blocks = addedNode.querySelectorAll(".block-content");
-        if (blocks.length) {
-          linkedObserver.disconnect();
-          blocks.forEach((b) => processLinkedRefs(b));
-          if (linkedRefsContainer) {
-            linkedObserver.observe(linkedRefsContainer, obConfig);
-          }
-        }
-      }
-    }
-  };
-
-  const linkedObserver = new MutationObserver(linkedCallback);
-
-  function addLinkedObserver() {
-    linkedRefsContainer = doc.querySelector(".page-linked.references");
-    if (!linkedRefsContainer) {
-      setTimeout(addLinkedObserver, 200);
-      return;
-    }
-    linkedObserver.observe(linkedRefsContainer, obConfig);
-  }
+  const linkedController = createLinkedReferencesController<
+    Element,
+    Element,
+    Element
+  >({
+    findContainer: () =>
+      doc.querySelector("#main-content-container .page-linked.references") ||
+      doc.querySelector(".page-linked.references"),
+    getWatchRoot: () =>
+      doc.querySelector("#main-content-container") || doc.body,
+    processBlocks: processLinkedBlocks,
+    createObserver: (callback) => new MutationObserver(callback),
+  });
 
   addUnlinkedObserver();
-  addLinkedObserver();
+  linkedController.start();
+
+  let routeSyncTimer: ReturnType<typeof setTimeout> | undefined;
 
   logseq.App.onRouteChanged(() => {
-    setTimeout(() => {
+    if (routeSyncTimer !== undefined) {
+      clearTimeout(routeSyncTimer);
+    }
+    linkedController.sync();
+    routeSyncTimer = setTimeout(() => {
       addUnlinkedObserver();
-      addLinkedObserver();
+      linkedController.sync();
     }, 50);
   });
 
   logseq.beforeunload(async () => {
+    if (routeSyncTimer !== undefined) {
+      clearTimeout(routeSyncTimer);
+    }
     unlinkObserver.disconnect();
-    linkedObserver.disconnect();
+    linkedController.dispose();
   });
 }
 

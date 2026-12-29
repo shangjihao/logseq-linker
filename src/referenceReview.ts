@@ -63,30 +63,93 @@ function hasSimpleTokenBoundaries(
   );
 }
 
-function isSimpleMarkdownProse(block: ReferenceBlock): boolean {
-  if (block.format !== "markdown") return false;
+interface ProtectedRange {
+  start: number;
+  end: number;
+}
 
-  return !/(^|\n)\s*[^:\n]+::|`|\[\[|\]\]|\[[^\]\n]*\]\(|https?:\/\/|www\.|\{\{|\}\}|<[^>\n]+>|(^|\s)#\S|[*_~]/imu.test(
-    block.content
-  );
+const PROTECTED_MARKDOWN_PATTERNS: RegExp[] = [
+  /```[\s\S]*?(?:```|$)/g,
+  /`[^`\n]*`/g,
+  /\[\[[^\n]*?(?:\]\]|$)/gm,
+  /!?\[[^\]\n]*\]\([^)\n]*\)/g,
+  /\(\([^)\n]*\)\)/g,
+  /\{\{[\s\S]*?\}\}/g,
+  /<[^>\n]+>/g,
+  /\b(?:https?:\/\/|www\.)[^\s)>\]]+/gi,
+  /(^|\s)#[^\s#]+/g,
+  /^[ \t]*[^:\n]+::[^\n]*$/gm,
+  /(^|\n)[ \t]*(?:>[ \t]?)+/g,
+  /\[![^\]\n]*\]/g,
+];
+
+function findProtectedRanges(content: string): ProtectedRange[] {
+  const ranges: ProtectedRange[] = [];
+
+  for (const pattern of PROTECTED_MARKDOWN_PATTERNS) {
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(content)) !== null) {
+      if (match[0].length === 0) {
+        pattern.lastIndex += 1;
+        continue;
+      }
+      ranges.push({
+        start: match.index,
+        end: match.index + match[0].length,
+      });
+    }
+  }
+
+  ranges.sort((a, b) => a.start - b.start);
+
+  const merged: ProtectedRange[] = [];
+  for (const range of ranges) {
+    const previous = merged[merged.length - 1];
+    if (previous && range.start <= previous.end) {
+      previous.end = Math.max(previous.end, range.end);
+    } else {
+      merged.push({ ...range });
+    }
+  }
+
+  return merged;
+}
+
+function isWithinProtectedRange(
+  start: number,
+  end: number,
+  ranges: ProtectedRange[]
+): boolean {
+  return ranges.some((range) => start < range.end && end > range.start);
 }
 
 export function reviewReference(
   input: ReviewReferenceInput
 ): ReferenceReviewResult {
   const pattern = new RegExp(escapeRegExp(input.target.canonicalName), "giu");
-  const occurrences = isSimpleMarkdownProse(input.block)
+  const protectedRanges =
+    input.block.format === "markdown"
+      ? findProtectedRanges(input.block.content)
+      : undefined;
+  const occurrences = protectedRanges
     ? Array.from(input.block.content.matchAll(pattern), (match) => ({
         start: match.index!,
         end: match.index! + match[0].length,
         text: match[0],
-      })).filter((occurrence) =>
-        hasSimpleTokenBoundaries(
-          input.block.content,
-          input.target.canonicalName,
-          occurrence.start,
-          occurrence.end
-        )
+      })).filter(
+        (occurrence) =>
+          !isWithinProtectedRange(
+            occurrence.start,
+            occurrence.end,
+            protectedRanges
+          ) &&
+          hasSimpleTokenBoundaries(
+            input.block.content,
+            input.target.canonicalName,
+            occurrence.start,
+            occurrence.end
+          )
       )
     : [];
 
